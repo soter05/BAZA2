@@ -106,8 +106,13 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
         setReactions((prev) => prev.filter((r) => r.messageId !== messageId));
       },
-      onReaction: (reaction) => {
-        if (!active || !reaction) return;
+      onReaction: (reaction, reactionId) => {
+        if (!active) return;
+        if (!reaction) {
+          // DELETE event: reactionId is the reaction row id that was removed
+          setReactions((prev) => prev.filter((r) => r.id !== reactionId));
+          return;
+        }
         setReactions((prev) => {
           if (prev.some((r) => r.id === reaction.id)) return prev;
           return [...prev, reaction];
@@ -272,13 +277,12 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     const result = await toggleReaction(messageId, user.id, emoji);
     if (result.error) {
       setSendError('Could not save that reaction. Please try again.');
-      setReactions((prev) =>
-        prev.filter((r) => !r.id.startsWith('optimistic-') || r.messageId !== messageId)
-      );
-      return;
     }
-    setReactions((prev) => prev.filter((r) => !r.id.startsWith('optimistic-')));
-    // Realtime + our optimistic state agree; server list is reconciled by event
+    // Drop this message's optimistic entries; the realtime event reconciles
+    // the true state (insert event adds the row, delete event removes it).
+    setReactions((prev) =>
+      prev.filter((r) => !r.id.startsWith('optimistic-') || r.messageId !== messageId)
+    );
   };
 
   const handleDelete = async (m: Message) => {
