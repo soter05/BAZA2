@@ -20,17 +20,20 @@
 
 ## Decisions, constraints & rationale
 
-- App code lives in the `2/` folder with its own `package.json`; typecheck is the verification gate.
-- Database schema (profiles, messages, message_reactions; RLS enabled; reply/edit/pin columns) applied via proper migrations — migrations are the source of truth. The `supabase/sql/` setup script has broken `$$` delimiters; do not run it manually.
+- **Project restructured to root for deployment**: all app files (package.json, index.html, src/, vite.config.ts) moved from `2/` up to the project root; the `2/` folder was removed. Rationale: deployment pipeline expects root-level package.json and `dist/` build output. Root `npm run build` verified producing `dist/`.
+- The app's `envDir` no longer points at a parent folder since the app now sits at the root alongside its settings file. Root settings file remains the source for Supabase connection config; no credentials stored here.
+- Migrations are the source of truth; the old `supabase/sql/` setup script had broken `$$` delimiters and was not used. A duplicate stale migrations folder (with the typo-ridden scripts) in the app dir was removed; two authoritative migration files remain at root. The root placeholder lockfile was also removed.
+- Schema: profiles, messages, message_reactions; RLS enabled; reply/edit/pin columns.
 - RLS: members edit/delete only their own messages, toggle only their own reactions; any signed-in user can pin/unpin. Auth required.
 - Fixed sync bugs: reaction removal propagates to all members; successful reaction toggle no longer clears pending optimistic reactions across messages.
-- Env/config: Supabase connection settings live in a root-level settings file; since the app runs from `2/`, the app was pointed at that file (Vite otherwise wouldn't read it). Build passes and a live query against the profiles table succeeded — connection verified working with the existing (empty) database. No credentials stored here.
+- Database connection re-verified post-restructure with a live query (empty profiles table). Build is the verification gate.
 - Dev server can't be started manually; it runs automatically and the live preview picks it up.
 
 ## Open questions & assumptions
 
-- Sender display names for reply previews assumed handled by existing profiles schema.
+- Deployment publish should be retried now that structure is fixed — success not yet confirmed.
 - No end-to-end live-session testing yet of reactions/replies/pinning.
+- Sender display names for reply previews assumed handled by existing profiles schema.
 - Whether voice/video messages need reaction/reply parity is unconfirmed.
 - Swipe-to-reply on mobile: current implementation may only cover tap — not verified.
 - Tables are empty; no users have signed up yet, so real-usage behavior untested.
