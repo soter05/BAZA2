@@ -2,39 +2,34 @@
 
 ## Product intent & audience
 
-- Real-time chat application ("The Bunker") supporting text, voice messages, and circular video notes; interactions: emoji reactions (👍 ❤️ 😂 🔥 😢 👎) with toggleable pills, replies with quoted-message jump/highlight, edit ("edited" label), delete own messages, pinning with sticky banner.
-- Signed-in-only messaging; all features gated behind auth.
+- Private messenger ("The Bunker") for a small friend group: main group chat plus 1-on-1 direct messages, both supporting text, compressed photos, videos, voice notes, circular video notes, reactions (👍 ❤️ 😂 🔥 😢 👎), replies, edit, delete, pinning. Signed-in users only.
+- Item 8 (DMs) and Item 9 (notifications + PWA) are implemented and verified.
 
 ## Brand personality & voice
 
-- Not specified; assumed casual, modern messaging-app tone.
+- Assumed casual, modern messaging-app tone.
 
 ## Visual design & UX direction
 
-- Header: chat title/member counter is clickable → opens members drawer; profile button (own avatar + gear icon) opens profile modal.
-- Members drawer: all registered users from `profiles`, avatar or initial-letter fallback circle, green "Online" presence dot, online members sorted first.
-- Profile modal: avatar upload (camera affordance on avatar) + optional username change; deliberately NO bio/description field.
-- Avatars shown next to messages in chat, in members list, and in header.
-- Reaction pills below bubbles toggle current user's vote; actions on hover (desktop) / tap (mobile).
-- Reply flow: preview bar above input; quoted block in bubbles; clicking quote scrolls to and highlights original; edited label; delete confirmation; pinned sticky banner with jump/unpin.
+- Header: clickable chat title/member counter opens members drawer; profile button (avatar + gear) opens profile modal; bell icon handles notifications (permission request → chime mute toggle once granted; hidden when permission blocked).
+- DM navigation: back button in header when inside a private thread; tapping a member (in drawer or via sender avatar in chat) offers "Message" to open a DM. Unread badges on members icon and tab title.
+- Members drawer: all registered users from `profiles`, avatar or initial-letter fallback circle, green presence dot, online members sorted first. No bio field in profile modal, by design.
+- Reaction pills toggle own vote; hover (desktop) / tap (mobile) for actions; reply preview bar above input; quoted block jumps to and highlights original; delete confirmation; pinned sticky banner with jump/unpin.
 
 ## Decisions, constraints & rationale
 
-- **Schema naming**: `messages` uses `sender_id`, `pinned`, `edited` (not `user_id`/`is_pinned`/`is_edited`).
-- **Database state**: RLS policies for messages, message_reactions, and profiles all correct; realtime publication includes messages + message_reactions; presence via Supabase Realtime `channel.track(...)`.
-- **Migration applied**: `profiles.avatar_url` column added plus storage policy restricting avatar uploads to the user's own folder (`avatars/{user_id}/`) in the `chat-media` bucket. Storage connection config lives in the root settings/env file — never store credentials in memory.
-- **Sync-visibility pattern (key fix)**: don't rely solely on realtime events to confirm optimistic writes. After reaction toggles, reconcile by fetching authoritative reaction rows; on edit save, update local state from returned row. Server errors surfaced via alert, never silently swallowed.
-- **Replica identity**: `REPLICA IDENTITY FULL` on `message_reactions` so delete events carry full rows (needed for live un-react).
-- **Image compression (client-side, canvas)**: chat photos resized to max 1280px longest side → JPEG; avatars to 400px; ~0.8 quality; happens before upload. Non-image files produce a clear error.
-- **Project restructured to root for deployment**: app files at root; migrations at root are source of truth (old broken `supabase/sql/` and stale duplicates removed). Build to `dist/` is the verification gate; typecheck passes.
-- Dev server runs automatically; can't be started manually — live preview picks it up.
+- **Schema**: `messages` uses `sender_id`, `pinned`, `edited`. `dm_with` column supports 1-on-1 threads. `message_reactions` has `REPLICA IDENTITY FULL` so delete events carry full rows for live un-react.
+- **Database posture (verified)**: five migrations applied; RLS on every table; DM policies restrict private threads to the two participants; realtime publication includes messages + message_reactions; presence via Supabase Realtime `channel.track(...)`. Avatar storage restricted to `avatars/{user_id}/` in `chat-media` bucket.
+- **Security fix**: revoked leftover TRUNCATE (which bypasses RLS), plus unused REFERENCES/TRIGGER, grants on `messages` from `authenticated`.
+- **Sync-visibility pattern**: after optimistic writes (reaction toggle, edit), reconcile against fetched authoritative rows; surface server errors via alert.
+- **Client-side compression (canvas)**: photos max 1280px → JPEG, avatars 400px, ~0.8 quality, before upload.
+- **Notifications**: `Notification.requestPermission()`; native notification with sender name + preview when `document.hidden`; subtle chime with mute/unmute; unread count in page title. Mute side effect kept out of state updater (bug fixed).
+- **PWA**: valid `manifest.json`, icons, `apple-mobile-web-app-capable` meta tags for home-screen install.
+- **Project layout**: app files at root; migrations at root are source of truth; build to `dist/` is the verification gate; typecheck passes. Dev server starts automatically via preview — never manually; it reads `.env` only at startup, so config edits require a restart (a "Missing Supabase configuration" browser error can be stale session state). Credentials live only in env file, never in memory.
 
 ## Open questions & assumptions
 
-- Camera/file-upload flows not exercised live — needs manual test (avatar upload, photo send, presence dots).
-- Deployment publish not yet confirmed successful.
-- No end-to-end live testing of reactions/replies/pinning after sync fixes.
-- Sender display names for reply previews assumed handled by existing profiles schema.
-- Voice/video messages reaction/reply parity unconfirmed.
-- Swipe-to-reply on mobile unverified (tap may be the only path).
+- Manual testing still needed: avatar upload, photo send, presence dots, DM flows, notification behavior on real phones, home-screen install.
+- Voice/video messages reaction/reply parity in DMs unconfirmed; swipe-to-reply on mobile unverified (tap may be the only path).
 - Tables nearly empty; real-usage behavior untested.
+- Sender display names for reply previews assumed handled by existing profiles schema.
