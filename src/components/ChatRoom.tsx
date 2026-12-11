@@ -35,7 +35,7 @@ import {
   isChimeMuted,
   notificationPermission,
   playChime,
-  setChimeMuted,
+  setChimeMuted as persistChimeMuted,
   showMessageNotification,
 } from '@/lib/notifications';
 import MessageList, { type ReactionGroup } from '@/components/MessageList';
@@ -496,10 +496,9 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   };
 
   const handleToggleChime = () => {
-    setChimeMuted((prev) => {
-      setChimeMuted(!prev);
-      return !prev;
-    });
+    const next = !chimeMuted;
+    setChimeMuted(next);
+    persistChimeMuted(next);
   };
 
   const handleLogout = async () => {
