@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CornerUpLeft, Pencil, Pin, PinOff, Smile, Trash2, X } from 'lucide-react';
 import VoicePlayer from '@/components/VoicePlayer';
 import VideoNotePlayer from '@/components/VideoNotePlayer';
+import Avatar from '@/components/Avatar';
 import { REACTION_EMOJIS, type Message, type ReactionEmoji } from '@/types';
 
 function formatTime(ts: number) {
@@ -28,6 +29,7 @@ export interface ReactionGroup {
 interface Props {
   messages: Message[];
   currentUserId: string;
+  members: Map<string, string | null>;
   reactionsByMessage: Map<string, ReactionGroup[]>;
   replyTarget: Message | null;
   editingMessage: Message | null;
@@ -44,6 +46,7 @@ interface Props {
 export default function MessageList({
   messages,
   currentUserId,
+  members,
   reactionsByMessage,
   replyTarget,
   editingMessage,
@@ -167,12 +170,23 @@ export default function MessageList({
                 </div>
               )}
               <div
-                className={`group relative flex ${mine ? 'justify-end' : 'justify-start'} ${
+                className={`group relative flex gap-2 ${mine ? 'justify-end' : 'justify-start'} ${
                   isFirstOfGroup ? 'mt-2' : ''
                 } transition-colors ${isHighlighted ? 'rounded-2xl bg-tg-accent/10' : ''}`}
               >
+                {!mine && (
+                  <div className="w-7 shrink-0 self-end">
+                    {isFirstOfGroup && (
+                      <Avatar
+                        username={m.senderName}
+                        avatarUrl={members.get(m.senderId) ?? null}
+                        size={28}
+                      />
+                    )}
+                  </div>
+                )}
                 <div
-                  className={`max-w-[85%] sm:max-w-[70%] px-3 py-2 text-[15px] leading-snug animate-bubble ${
+                  className={`max-w-[80%] sm:max-w-[65%] px-3 py-2 text-[15px] leading-snug animate-bubble ${
                     mine
                       ? 'bg-tg-bubbleOut text-white rounded-2xl rounded-br-md'
                       : 'bg-tg-bubbleIn text-tg-text rounded-2xl rounded-bl-md'

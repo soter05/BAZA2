@@ -1,7 +1,7 @@
 import type { Message, MediaType, ReactionEmoji, User } from '@/types';
 
-export function toUser(id: string, username: string): User {
-  return { id, username, joinedAt: 0 };
+export function toUser(id: string, username: string, avatarUrl: string | null = null): User {
+  return { id, username, avatarUrl, joinedAt: 0 };
 }
 
 export function toMediaType(value: string): MediaType {

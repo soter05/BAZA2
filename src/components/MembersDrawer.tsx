@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Users, X } from 'lucide-react';
+import Avatar from '@/components/Avatar';
 import type { User } from '@/types';
 
 interface Props {
@@ -57,9 +58,7 @@ export default function MembersDrawer({ members, onlineIds, onClose }: Props) {
             return (
               <div key={m.id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors">
                 <div className="relative shrink-0">
-                  <div className="h-10 w-10 rounded-full bg-gradient-to-br from-tg-accent to-tg-accentDown flex items-center justify-center text-white font-semibold text-sm uppercase">
-                    {m.username.charAt(0)}
-                  </div>
+                  <Avatar username={m.username} avatarUrl={m.avatarUrl} size={40} />
                   {isOnline && (
                     <span
                       title="Online"

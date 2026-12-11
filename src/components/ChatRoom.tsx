@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { LogOut, Users, X } from 'lucide-react';
+import { LogOut, Settings, X } from 'lucide-react';
 import type { Message, MessageReaction, ReactionEmoji, User } from '@/types';
 import { getProfile, listMembers, signOut } from '@/lib/auth';
+import { compressImage } from '@/lib/imageCompress';
 import {
   deleteMessage,
   editMessage,
@@ -21,6 +22,8 @@ import MessageList, { type ReactionGroup } from '@/components/MessageList';
 import ChatInput from '@/components/ChatInput';
 import VideoNoteRecorder from '@/components/VideoNoteRecorder';
 import MembersDrawer from '@/components/MembersDrawer';
+import ProfileModal from '@/components/ProfileModal';
+import Avatar from '@/components/Avatar';
 import { usePresence } from '@/hooks/usePresence';
 
 interface Props {
@@ -65,6 +68,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   const [membersOpen, setMembersOpen] = useState(false);
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const onlineIds = usePresence(user.id);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
@@ -149,6 +153,11 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     [reactions, user.id]
   );
 
+  const memberAvatars = useMemo(
+    () => new Map(members.map((m) => [m.id, m.avatarUrl])),
+    [members]
+  );
+
   const pinnedMessage = useMemo(() => {
     const pinned = messages.filter((m) => m.pinned);
     if (pinned.length === 0) return null;
@@ -159,8 +168,30 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     setSendError(null);
     setUploading(true);
     const isImage = file.type.startsWith('image/');
+
+    if (isImage) {
+      try {
+        const { blob } = await compressImage(file, 1280);
+        const result = await uploadMedia(user.id, blob, {
+          type: 'image',
+          extension: 'jpg',
+          contentType: 'image/jpeg',
+        });
+        setUploading(false);
+        if (result.error || !result.upload) {
+          setSendError(result.error ?? 'Upload failed. Please try again.');
+          return;
+        }
+        setPendingMedia(result.upload);
+      } catch {
+        setUploading(false);
+        setSendError('Could not read that image. Please try a different file.');
+      }
+      return;
+    }
+
     const result = await uploadMedia(user.id, file, {
-      type: isImage ? 'image' : 'video',
+      type: 'video',
       extension: file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : 'bin',
     });
     setUploading(false);
@@ -330,12 +361,21 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     onLogout();
   };
 
+  const handleProfileUpdated = (updated: User) => {
+    setUser(updated);
+    setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+  };
+
   return (
     <div className="h-dvh flex flex-col">
       <header className="flex items-center gap-3 px-4 py-2.5 bg-tg-panel border-b border-white/5 shadow-sm">
-        <div className="h-10 w-10 rounded-full bg-gradient-to-br from-tg-accent to-tg-accentDown flex items-center justify-center shrink-0">
-          <Users className="h-5 w-5 text-white" />
-        </div>
+        <button
+          onClick={() => setProfileOpen(true)}
+          title="Your profile"
+          className="shrink-0 rounded-full active:scale-90 transition-transform"
+        >
+          <Avatar username={user.username} avatarUrl={user.avatarUrl} size={40} />
+        </button>
         <button
           onClick={() => setMembersOpen(true)}
           title="Show members"
@@ -347,6 +387,13 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
               ? `${members.length} member${members.length === 1 ? '' : 's'} · ${Math.max(1, onlineIds.length)} online`
               : 'Loading members...'}
           </p>
+        </button>
+        <button
+          onClick={() => setProfileOpen(true)}
+          title="Your profile"
+          className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-white hover:bg-white/5 active:scale-90 transition-all"
+        >
+          <Settings className="h-5 w-5" />
         </button>
         <button
           onClick={handleLogout}
@@ -381,6 +428,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
       <MessageList
         messages={messages}
         currentUserId={user.id}
+        members={memberAvatars}
         reactionsByMessage={reactionsByMessage}
         replyTarget={replyTarget}
         editingMessage={editingMessage}
@@ -408,6 +456,14 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
         editingMessage={editingMessage}
         onCancelEdit={() => setEditingMessage(null)}
       />
+
+      {profileOpen && (
+        <ProfileModal
+          user={user}
+          onUpdate={handleProfileUpdated}
+          onClose={() => setProfileOpen(false)}
+        />
+      )}
 
       {videoNoteOpen && (
         <VideoNoteRecorder
