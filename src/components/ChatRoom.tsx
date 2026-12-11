@@ -1,9 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { LogOut, Settings, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bell,
+  BellOff,
+  LogOut,
+  MessageSquare,
+  Settings,
+  Users,
+  X,
+} from 'lucide-react';
 import type { Message, MessageReaction, ReactionEmoji, User } from '@/types';
 import { getProfile, listMembers, signOut } from '@/lib/auth';
 import { compressImage } from '@/lib/imageCompress';
 import {
+  messageThreadKey,
+  threadKey,
+  type ConversationView,
   deleteMessage,
   editMessage,
   extensionForBlob,
@@ -18,6 +30,14 @@ import {
   uploadMedia,
   type MediaUpload,
 } from '@/lib/chat';
+import {
+  enableNotifications,
+  isChimeMuted,
+  notificationPermission,
+  playChime,
+  setChimeMuted,
+  showMessageNotification,
+} from '@/lib/notifications';
 import MessageList, { type ReactionGroup } from '@/components/MessageList';
 import ChatInput from '@/components/ChatInput';
 import VideoNoteRecorder from '@/components/VideoNoteRecorder';
@@ -30,6 +50,8 @@ interface Props {
   initialUser: User;
   onLogout: () => void;
 }
+
+type DmListOpen = boolean;
 
 function groupReactions(
   reactions: MessageReaction[],
@@ -56,6 +78,22 @@ function groupReactions(
   return result;
 }
 
+function messagePreview(m: Message): string {
+  if (m.text) return m.text;
+  switch (m.mediaType) {
+    case 'image':
+      return 'Photo';
+    case 'video':
+      return 'Video';
+    case 'voice':
+      return 'Voice message';
+    case 'video_note':
+      return 'Video note';
+    default:
+      return 'Message';
+  }
+}
+
 export default function ChatRoom({ initialUser, onLogout }: Props) {
   const [user, setUser] = useState<User>(initialUser);
   const [members, setMembers] = useState<User[]>([]);
@@ -65,13 +103,21 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   const [uploading, setUploading] = useState(false);
   const [pendingMedia, setPendingMedia] = useState<MediaUpload | null>(null);
   const [videoNoteOpen, setVideoNoteOpen] = useState(false);
-  const [membersOpen, setMembersOpen] = useState(false);
+  const [membersOpen, setMembersOpen] = useState<DmListOpen>(false);
+  const [view, setView] = useState<ConversationView>('group');
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  // Threads the user has looked away from while unread messages were present;
+  // unread counts stay cleared once the thread is visited.
+  const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
+  const [chimeMuted, setChimeMuted] = useState(isChimeMuted());
+  const [perm, setPerm] = useState(notificationPermission());
   const onlineIds = usePresence(user.id);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
+  const viewRef = useRef<ConversationView>(view);
+  viewRef.current = view;
 
   useEffect(() => {
     let active = true;
@@ -99,6 +145,23 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
           if (prev.some((m) => m.id === incoming.id)) return prev;
           return [...prev, incoming];
         });
+        if (incoming.senderId === initialUser.id) return;
+        const key = messageThreadKey(incoming, initialUser.id);
+        const currentView = viewRef.current;
+        const currentViewKey = threadKey(currentView);
+        const isCurrent =
+          key === currentViewKey || (currentView !== 'group' && key === `dm:${currentView.userId}`);
+        if (document.hidden || !isCurrent) {
+          setUnreadCounts((prev) => {
+            const next = new Map(prev);
+            next.set(key, (next.get(key) ?? 0) + 1);
+            return next;
+          });
+          if (document.hidden) {
+            playChime();
+            showMessageNotification(incoming.senderName, messagePreview(incoming));
+          }
+        }
       },
       onUpdate: (updated) => {
         if (!active) return;
@@ -106,10 +169,19 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
           prev.map((m) => (m.id === updated.id ? { ...updated } : m))
         );
       },
-      onDelete: (messageId) => {
+      onDelete: (messageId, oldRow) => {
         if (!active) return;
+        const key = oldRow.dmWith
+          ? `dm:${oldRow.senderId === initialUser.id ? oldRow.dmWith : oldRow.senderId}`
+          : 'group';
         setMessages((prev) => prev.filter((m) => m.id !== messageId));
         setReactions((prev) => prev.filter((r) => r.messageId !== messageId));
+        setUnreadCounts((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Map(prev);
+          next.set(key, Math.max(0, (next.get(key) ?? 1) - 1));
+          return next;
+        });
       },
       onReaction: (reaction, reactionId) => {
         if (!active) return;
@@ -148,6 +220,16 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     };
   }, [initialUser.id]);
 
+  // Visible messages for the active view (group room or a private thread)
+  const visibleMessages = useMemo(() => {
+    if (view === 'group') return messages.filter((m) => m.dmWith === null);
+    return messages.filter(
+      (m) =>
+        m.dmWith === view.userId &&
+        (m.senderId === view.userId || m.senderId === user.id)
+    );
+  }, [messages, view, user.id]);
+
   const reactionsByMessage = useMemo(
     () => groupReactions(reactions, user.id),
     [reactions, user.id]
@@ -159,10 +241,44 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   );
 
   const pinnedMessage = useMemo(() => {
-    const pinned = messages.filter((m) => m.pinned);
+    const pinned = visibleMessages.filter((m) => m.pinned);
     if (pinned.length === 0) return null;
     return pinned[pinned.length - 1]; // newest pin wins as the single banner
-  }, [messages]);
+  }, [visibleMessages]);
+
+  // Total unread across all private threads, shown in the tab title
+  const totalUnread = useMemo(
+    () => [...unreadCounts.entries()].reduce((sum, [k, v]) => (k === 'group' ? sum : sum + v), 0),
+    [unreadCounts]
+  );
+
+  const groupUnread = unreadCounts.get('group') ?? 0;
+
+  // Title badge: (n) BAZA — counts everything unread (group + DMs)
+  const totalAllUnread = groupUnread + totalUnread;
+  useEffect(() => {
+    document.title = totalAllUnread > 0 ? `(${totalAllUnread}) BAZA` : 'BAZA';
+  }, [totalAllUnread]);
+
+  // Clear a thread's unread count when it is opened or new messages arrive while open
+  useEffect(() => {
+    const key = threadKey(view);
+    setUnreadCounts((prev) => (prev.has(key) ? (() => {
+      const next = new Map(prev);
+      next.delete(key);
+      return next;
+    })() : prev));
+  }, [view, visibleMessages.length]);
+
+  const openDm = useCallback(
+    (partner: { id: string; username: string }) => {
+      setEditingMessage(null);
+      setReplyTarget(null);
+      setMembersOpen(false);
+      setView({ userId: partner.id });
+    },
+    []
+  );
 
   const handlePickFile = async (file: File) => {
     setSendError(null);
@@ -214,10 +330,14 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
       setSendError(result.error ?? 'Upload failed. Please try again.');
       return;
     }
-    const msg = await sendMessage(user.id, user.username, '', {
-      ...result.upload,
-      duration,
-    });
+    const msg = await sendMessage(
+      user.id,
+      user.username,
+      '',
+      { ...result.upload, duration },
+      null,
+      view === 'group' ? null : view.userId
+    );
     setUploading(false);
     if (!msg) {
       setSendError('Voice message failed to send. Check your connection and try again.');
@@ -246,10 +366,14 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
       window.alert(result.error ?? 'Upload failed. Please try again.');
       return;
     }
-    const msg = await sendMessage(user.id, user.username, '', {
-      ...result.upload,
-      duration,
-    });
+    const msg = await sendMessage(
+      user.id,
+      user.username,
+      '',
+      { ...result.upload, duration },
+      null,
+      view === 'group' ? null : view.userId
+    );
     setUploading(false);
     if (!msg) {
       setSendError('Video note failed to send. Check your connection and try again.');
@@ -282,7 +406,14 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     const repliedTo = replyTarget?.id ?? null;
     setPendingMedia(null);
     setReplyTarget(null);
-    const msg = await sendMessage(user.id, user.username, text, media, repliedTo);
+    const msg = await sendMessage(
+      user.id,
+      user.username,
+      text,
+      media,
+      repliedTo,
+      view === 'group' ? null : view.userId
+    );
     if (!msg) {
       setSendError('Message failed to send. Check your connection and try again.');
       return;
@@ -356,6 +487,21 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     setReplyTarget(m);
   };
 
+  const handleEnableNotifications = async () => {
+    const result = await enableNotifications();
+    if (typeof result === 'string') setPerm(result);
+    if (result === 'denied') {
+      window.alert('Notifications are blocked. Enable them in your browser settings.');
+    }
+  };
+
+  const handleToggleChime = () => {
+    setChimeMuted((prev) => {
+      setChimeMuted(!prev);
+      return !prev;
+    });
+  };
+
   const handleLogout = async () => {
     await signOut();
     onLogout();
@@ -366,28 +512,92 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
   };
 
+  const dmPartner = view === 'group' ? null : members.find((m) => m.id === view.userId) ?? null;
+
+  const headerTitle =
+    view === 'group' ? 'The Bunker' : (dmPartner?.username ?? 'Private chat');
+
+  const headerSubtitle =
+    view === 'group'
+      ? members.length > 0
+        ? `${members.length} member${members.length === 1 ? '' : 's'} · ${Math.max(1, onlineIds.length)} online`
+        : 'Loading members...'
+      : 'Private conversation';
+
   return (
     <div className="h-dvh flex flex-col">
       <header className="flex items-center gap-3 px-4 py-2.5 bg-tg-panel border-b border-white/5 shadow-sm">
+        {view !== 'group' ? (
+          <button
+            onClick={() => setView('group')}
+            title="Back to The Bunker"
+            className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-white hover:bg-white/5 active:scale-90 transition-all shrink-0"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+        ) : (
+          <button
+            onClick={() => setProfileOpen(true)}
+            title="Your profile"
+            className="shrink-0 rounded-full active:scale-90 transition-transform"
+          >
+            <Avatar username={user.username} avatarUrl={user.avatarUrl} size={40} />
+          </button>
+        )}
         <button
-          onClick={() => setProfileOpen(true)}
-          title="Your profile"
-          className="shrink-0 rounded-full active:scale-90 transition-transform"
-        >
-          <Avatar username={user.username} avatarUrl={user.avatarUrl} size={40} />
-        </button>
-        <button
-          onClick={() => setMembersOpen(true)}
-          title="Show members"
+          onClick={() => (view === 'group' ? setMembersOpen(true) : setView('group'))}
+          title={view === 'group' ? 'Show members' : 'Back to The Bunker'}
           className="flex-1 min-w-0 text-left"
         >
-          <h1 className="font-semibold text-[15px] leading-tight truncate">The Bunker</h1>
-          <p className="text-xs text-tg-muted truncate">
-            {members.length > 0
-              ? `${members.length} member${members.length === 1 ? '' : 's'} · ${Math.max(1, onlineIds.length)} online`
-              : 'Loading members...'}
-          </p>
+          <h1 className="font-semibold text-[15px] leading-tight truncate flex items-center gap-2">
+            {view !== 'group' && <MessageSquare className="h-4 w-4 text-tg-accent shrink-0" />}
+            {headerTitle}
+          </h1>
+          <p className="text-xs text-tg-muted truncate">{headerSubtitle}</p>
         </button>
+        {view === 'group' ? (
+          <button
+            onClick={() => setMembersOpen(true)}
+            title="Show members"
+            className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-white hover:bg-white/5 active:scale-90 transition-all relative"
+          >
+            <Users className="h-5 w-5" />
+            {totalUnread > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 min-w-4 h-4 px-1 rounded-full bg-tg-accentDown text-white text-[10px] font-semibold flex items-center justify-center">
+                {totalUnread > 9 ? '9+' : totalUnread}
+              </span>
+            )}
+          </button>
+        ) : (
+          dmPartner && (
+            <button
+              onClick={() => setMembersOpen(true)}
+              title="Switch chat"
+              className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-white hover:bg-white/5 active:scale-90 transition-all shrink-0"
+            >
+              <Users className="h-5 w-5" />
+            </button>
+          )
+        )}
+        {perm === 'granted' ? (
+          <button
+            onClick={handleToggleChime}
+            title={chimeMuted ? 'Unmute chime' : 'Mute chime'}
+            className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-white hover:bg-white/5 active:scale-90 transition-all"
+          >
+            {chimeMuted ? <BellOff className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
+          </button>
+        ) : (
+          perm !== 'denied' && (
+            <button
+              onClick={handleEnableNotifications}
+              title="Enable notifications"
+              className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-tg-accent hover:bg-white/5 active:scale-90 transition-all"
+            >
+              <Bell className="h-5 w-5" />
+            </button>
+          )
+        )}
         <button
           onClick={() => setProfileOpen(true)}
           title="Your profile"
@@ -421,12 +631,15 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
         <MembersDrawer
           members={members}
           onlineIds={onlineIds}
+          currentUserId={user.id}
+          unreadByUser={new Map([...unreadCounts].filter(([k]) => k.startsWith('dm:')).map(([k, v]) => [k.slice(3), v]))}
+          onOpenDm={openDm}
           onClose={() => setMembersOpen(false)}
         />
       )}
 
       <MessageList
-        messages={messages}
+        messages={visibleMessages}
         currentUserId={user.id}
         members={memberAvatars}
         reactionsByMessage={reactionsByMessage}
@@ -438,6 +651,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
         onStartEdit={handleStartEdit}
         onDelete={handleDelete}
         onTogglePin={handleTogglePin}
+        onStartDm={(u) => openDm(u)}
         onCancelReply={() => setReplyTarget(null)}
         onCancelEdit={() => setEditingMessage(null)}
       />

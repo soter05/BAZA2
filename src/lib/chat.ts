@@ -3,7 +3,7 @@ import { toMessage, toReaction, type MessageRow } from '@/lib/adapters';
 import type { Message, MessageReaction, MediaType, ReactionEmoji } from '@/types';
 
 export const MESSAGE_COLUMNS =
-  'id, sender_id, sender_name, content, media_url, media_type, media_duration, reply_to_id, edited, pinned, created_at' as const;
+  'id, sender_id, sender_name, content, media_url, media_type, media_duration, reply_to_id, edited, pinned, dm_with, created_at' as const;
 
 interface MessageInsertRow {
   id: string;
@@ -16,6 +16,7 @@ interface MessageInsertRow {
   reply_to_id: string | null;
   edited: boolean;
   pinned: boolean;
+  dm_with: string | null;
   created_at: string;
 }
 
@@ -83,7 +84,8 @@ export async function sendMessage(
   senderName: string,
   text: string,
   media?: MediaUpload,
-  replyToId?: string | null
+  replyToId?: string | null,
+  dmWith?: string | null
 ): Promise<Message | null> {
   const { data, error } = await supabase
     .from('messages')
@@ -95,6 +97,7 @@ export async function sendMessage(
       media_type: media?.type ?? 'text',
       media_duration: media?.duration ?? null,
       reply_to_id: replyToId ?? null,
+      dm_with: dmWith ?? null,
     })
     .select(MESSAGE_COLUMNS)
     .maybeSingle();
@@ -116,6 +119,22 @@ export async function fetchMessagesSince(isoTimestamp: string): Promise<Message[
 
   if (error || !data) return [];
   return (data as MessageInsertRow[]).map(toMessage);
+}
+
+// ------------------------------------------------------------------
+// Direct messages
+// ------------------------------------------------------------------
+
+export type ConversationView = 'group' | { userId: string };
+
+export function threadKey(view: ConversationView): string {
+  return view === 'group' ? 'group' : `dm:${view.userId}`;
+}
+
+export function messageThreadKey(msg: Message, myId: string): string {
+  if (!msg.dmWith) return 'group';
+  const other = msg.senderId === myId ? msg.dmWith : msg.senderId;
+  return `dm:${other}`;
 }
 
 // ------------------------------------------------------------------
@@ -224,7 +243,7 @@ type Unsubscribe = () => void;
 export function subscribeToMessageChanges(handlers: {
   onInsert?: (msg: Message) => void;
   onUpdate?: (msg: Message) => void;
-  onDelete?: (messageId: string) => void;
+  onDelete?: (messageId: string, oldRow: { dmWith: string | null; senderId: string }) => void;
   onReaction?: (reaction: MessageReaction | null, messageId: string) => void;
 }): Unsubscribe {
   const channel = supabase
@@ -257,9 +276,12 @@ export function subscribeToMessageChanges(handlers: {
       'postgres_changes',
       { event: 'DELETE', schema: 'public', table: 'messages' },
       (payload) => {
-        const old = payload.old as { id?: string } | null;
+        const old = payload.old as (Partial<MessageInsertRow> & { id?: string }) | null;
         if (!old?.id) return;
-        handlers.onDelete?.(old.id);
+        handlers.onDelete?.(old.id, {
+          dmWith: old.dm_with ?? null,
+          senderId: old.sender_id ?? '',
+        });
       }
     );
   }

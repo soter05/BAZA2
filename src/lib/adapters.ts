@@ -21,6 +21,7 @@ export interface MessageRow {
   reply_to_id: string | null;
   edited: boolean;
   pinned: boolean;
+  dm_with: string | null;
   created_at: string;
 }
 
@@ -37,6 +38,7 @@ export function toMessage(row: MessageRow): Message {
     replyToId: row.reply_to_id,
     edited: row.edited,
     pinned: row.pinned,
+    dmWith: row.dm_with,
   };
 }
 

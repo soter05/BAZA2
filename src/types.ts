@@ -19,6 +19,8 @@ export interface Message {
   replyToId: string | null;
   edited: boolean;
   pinned: boolean;
+  /** The other participant of a private thread; null for group messages. */
+  dmWith: string | null;
 }
 
 export type ReactionEmoji = '👍' | '❤️' | '😂' | '🔥' | '😢' | '👎';

@@ -1,15 +1,25 @@
 import { useEffect } from 'react';
-import { Users, X } from 'lucide-react';
+import { MessageSquare, Users, X } from 'lucide-react';
 import Avatar from '@/components/Avatar';
 import type { User } from '@/types';
 
 interface Props {
   members: User[];
   onlineIds: string[];
+  currentUserId: string;
+  unreadByUser: Map<string, number>;
+  onOpenDm: (user: User) => void;
   onClose: () => void;
 }
 
-export default function MembersDrawer({ members, onlineIds, onClose }: Props) {
+export default function MembersDrawer({
+  members,
+  onlineIds,
+  currentUserId,
+  unreadByUser,
+  onOpenDm,
+  onClose,
+}: Props) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -19,8 +29,12 @@ export default function MembersDrawer({ members, onlineIds, onClose }: Props) {
   }, [onClose]);
 
   const online = new Set(onlineIds);
-  const sorted = [...members].sort(
-    (a, b) => Number(online.has(b.id)) - Number(online.has(a.id)) || a.username.localeCompare(b.username)
+  const others = members.filter((m) => m.id !== currentUserId);
+  const sorted = [...others].sort(
+    (a, b) =>
+      (unreadByUser.get(b.id) ?? 0) - (unreadByUser.get(a.id) ?? 0) ||
+      Number(online.has(b.id)) - Number(online.has(a.id)) ||
+      a.username.localeCompare(b.username)
   );
 
   return (
@@ -51,12 +65,21 @@ export default function MembersDrawer({ members, onlineIds, onClose }: Props) {
 
         <div className="flex-1 overflow-y-auto chat-scroll py-2">
           {sorted.length === 0 && (
-            <p className="text-sm text-tg-muted text-center px-6 py-8">No members found.</p>
+            <p className="text-sm text-tg-muted text-center px-6 py-8">
+              No other members yet. Invite friends to start private chats.
+            </p>
           )}
           {sorted.map((m) => {
             const isOnline = online.has(m.id);
+            const unread = unreadByUser.get(m.id) ?? 0;
             return (
-              <div key={m.id} className="flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors">
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onOpenDm(m)}
+                title={`Message ${m.username}`}
+                className="w-full flex items-center gap-3 px-4 py-2.5 hover:bg-white/5 transition-colors text-left"
+              >
                 <div className="relative shrink-0">
                   <Avatar username={m.username} avatarUrl={m.avatarUrl} size={40} />
                   {isOnline && (
@@ -67,15 +90,18 @@ export default function MembersDrawer({ members, onlineIds, onClose }: Props) {
                   )}
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">
-                    {m.username}
-                    {isOnline && <span className="text-xs text-green-400 ml-2">Online</span>}
-                  </p>
+                  <p className="text-sm font-medium truncate">{m.username}</p>
                   <p className="text-xs text-tg-muted">
                     {isOnline ? 'Active in the chat' : 'Offline'}
                   </p>
                 </div>
-              </div>
+                {unread > 0 && (
+                  <span className="shrink-0 min-w-5 h-5 px-1.5 rounded-full bg-tg-accentDown text-white text-[11px] font-semibold flex items-center justify-center">
+                    {unread > 99 ? '99+' : unread}
+                  </span>
+                )}
+                <MessageSquare className="h-4 w-4 text-tg-muted shrink-0" />
+              </button>
             );
           })}
         </div>

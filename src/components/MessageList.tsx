@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CornerUpLeft, Pencil, Pin, PinOff, Smile, Trash2, X } from 'lucide-react';
+import { CornerUpLeft, MessageSquare, Pencil, Pin, PinOff, Smile, Trash2, X } from 'lucide-react';
 import VoicePlayer from '@/components/VoicePlayer';
 import VideoNotePlayer from '@/components/VideoNotePlayer';
 import Avatar from '@/components/Avatar';
@@ -39,6 +39,7 @@ interface Props {
   onStartEdit: (message: Message) => void;
   onDelete: (message: Message) => void;
   onTogglePin: (message: Message) => void;
+  onStartDm: (user: { id: string; username: string }) => void;
   onCancelReply: () => void;
   onCancelEdit: () => void;
 }
@@ -56,6 +57,7 @@ export default function MessageList({
   onStartEdit,
   onDelete,
   onTogglePin,
+  onStartDm,
   onCancelReply,
   onCancelEdit,
 }: Props) {
@@ -193,9 +195,14 @@ export default function MessageList({
                   }`}
                 >
                   {!mine && isFirstOfGroup && (
-                    <div className="text-xs font-semibold text-tg-accent mb-0.5">
+                    <button
+                      type="button"
+                      title={`Message ${m.senderName}`}
+                      onClick={() => onStartDm({ id: m.senderId, username: m.senderName })}
+                      className="text-xs font-semibold text-tg-accent mb-0.5 hover:underline text-left"
+                    >
                       {m.senderName}
-                    </div>
+                    </button>
                   )}
 
                   {quoted && (
@@ -301,6 +308,16 @@ export default function MessageList({
                   >
                     <CornerUpLeft className="h-4 w-4" />
                   </button>
+                  {!mine && m.dmWith === null && (
+                    <button
+                      type="button"
+                      title={`Message ${m.senderName}`}
+                      className={actionBtn}
+                      onClick={() => onStartDm({ id: m.senderId, username: m.senderName })}
+                    >
+                      <MessageSquare className="h-4 w-4" />
+                    </button>
+                  )}
                   {mine && hasText && m.mediaType === 'text' && (
                     <button
                       type="button"
