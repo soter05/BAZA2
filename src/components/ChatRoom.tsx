@@ -5,26 +5,31 @@ import {
   BellOff,
   LogOut,
   MessageSquare,
+  Pencil,
   Settings,
   Users,
   X,
 } from 'lucide-react';
-import type { Message, MessageReaction, ReactionEmoji, User } from '@/types';
+import type { MediaItem, Message, MessageReaction, ReactionEmoji, User } from '@/types';
 import { getProfile, listMembers, signOut } from '@/lib/auth';
 import { compressImage } from '@/lib/imageCompress';
 import {
+  DEFAULT_GROUP_NAME,
   messageThreadKey,
   threadKey,
   type ConversationView,
   deleteMessage,
   editMessage,
   extensionForBlob,
+  fetchGroupSettings,
   fetchMessages,
   fetchMessagesSince,
   fetchReactions,
   fetchReactionsForMessage,
+  renameGroup,
   sendMessage,
   setPinned,
+  subscribeToGroupSettings,
   subscribeToMessageChanges,
   toggleReaction,
   uploadMedia,
@@ -108,6 +113,9 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   const [replyTarget, setReplyTarget] = useState<Message | null>(null);
   const [editingMessage, setEditingMessage] = useState<Message | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [groupName, setGroupName] = useState(DEFAULT_GROUP_NAME);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState('');
   // Threads the user has looked away from while unread messages were present;
   // unread counts stay cleared once the thread is visited.
   const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
@@ -136,6 +144,14 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
 
     fetchReactions().then((rs) => {
       if (active) setReactions(rs);
+    });
+
+    fetchGroupSettings().then((name) => {
+      if (active) setGroupName(name);
+    });
+
+    const unsubscribeSettings = subscribeToGroupSettings((name) => {
+      if (active) setGroupName(name);
     });
 
     const unsubscribe = subscribeToMessageChanges({
@@ -216,6 +232,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     return () => {
       active = false;
       unsubscribe();
+      unsubscribeSettings();
       window.clearInterval(pollTimer);
     };
   }, [initialUser.id]);
@@ -269,6 +286,25 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
       return next;
     })() : prev));
   }, [view, visibleMessages.length]);
+
+  const groupMedia = useMemo<MediaItem[]>(
+    () =>
+      messages
+        .filter(
+          (m) =>
+            m.dmWith === null &&
+            m.mediaUrl !== null &&
+            (m.mediaType === 'image' || m.mediaType === 'video')
+        )
+        .map((m) => ({
+          id: m.id,
+          mediaUrl: m.mediaUrl as string,
+          mediaType: m.mediaType as 'image' | 'video',
+          senderName: m.senderName,
+          createdAt: m.createdAt,
+        })),
+    [messages]
+  );
 
   const openDm = useCallback(
     (partner: { id: string; username: string }) => {
@@ -501,6 +537,23 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     persistChimeMuted(next);
   };
 
+  const handleStartRename = () => {
+    setRenameDraft(groupName);
+    setRenaming(true);
+  };
+
+  const handleRenameSubmit = async () => {
+    const next = renameDraft.trim();
+    setRenaming(false);
+    if (!next || next === groupName) return;
+    const saved = await renameGroup(next, user.id);
+    if (!saved) {
+      setSendError('Could not rename the group. Please try again.');
+      return;
+    }
+    setGroupName(saved);
+  };
+
   const handleLogout = async () => {
     await signOut();
     onLogout();
@@ -514,7 +567,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   const dmPartner = view === 'group' ? null : members.find((m) => m.id === view.userId) ?? null;
 
   const headerTitle =
-    view === 'group' ? 'The Bunker' : (dmPartner?.username ?? 'Private chat');
+    view === 'group' ? groupName : (dmPartner?.username ?? 'Private chat');
 
   const headerSubtitle =
     view === 'group'
@@ -543,17 +596,46 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
             <Avatar username={user.username} avatarUrl={user.avatarUrl} size={40} />
           </button>
         )}
-        <button
-          onClick={() => (view === 'group' ? setMembersOpen(true) : setView('group'))}
-          title={view === 'group' ? 'Show members' : 'Back to The Bunker'}
-          className="flex-1 min-w-0 text-left"
-        >
-          <h1 className="font-semibold text-[15px] leading-tight truncate flex items-center gap-2">
-            {view !== 'group' && <MessageSquare className="h-4 w-4 text-tg-accent shrink-0" />}
-            {headerTitle}
-          </h1>
-          <p className="text-xs text-tg-muted truncate">{headerSubtitle}</p>
-        </button>
+        {renaming && view === 'group' ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleRenameSubmit();
+            }}
+            className="flex-1 min-w-0"
+          >
+            <input
+              autoFocus
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onBlur={handleRenameSubmit}
+              maxLength={60}
+              placeholder="Group name"
+              className="w-full max-w-[220px] bg-tg-bg border border-tg-accent/60 rounded px-2 py-0.5 text-[15px] font-semibold outline-none"
+            />
+          </form>
+        ) : (
+          <button
+            onClick={() => (view === 'group' ? setMembersOpen(true) : setView('group'))}
+            title={view === 'group' ? 'Show group info' : 'Back to the group chat'}
+            className="flex-1 min-w-0 text-left"
+          >
+            <h1 className="font-semibold text-[15px] leading-tight truncate flex items-center gap-2">
+              {view !== 'group' && <MessageSquare className="h-4 w-4 text-tg-accent shrink-0" />}
+              {headerTitle}
+            </h1>
+            <p className="text-xs text-tg-muted truncate">{headerSubtitle}</p>
+          </button>
+        )}
+        {view === 'group' && (
+          <button
+            onClick={handleStartRename}
+            title="Rename group"
+            className="h-10 w-10 flex items-center justify-center rounded-full text-tg-muted hover:text-white hover:bg-white/5 active:scale-90 transition-all shrink-0"
+          >
+            <Pencil className="h-4 w-4" />
+          </button>
+        )}
         {view === 'group' ? (
           <button
             onClick={() => setMembersOpen(true)}
@@ -628,9 +710,11 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
 
       {membersOpen && (
         <MembersDrawer
+          groupName={groupName}
           members={members}
           onlineIds={onlineIds}
           currentUserId={user.id}
+          media={groupMedia}
           unreadByUser={new Map([...unreadCounts].filter(([k]) => k.startsWith('dm:')).map(([k, v]) => [k.slice(3), v]))}
           onOpenDm={openDm}
           onClose={() => setMembersOpen(false)}

@@ -138,6 +138,71 @@ export function messageThreadKey(msg: Message, myId: string): string {
 }
 
 // ------------------------------------------------------------------
+// Group settings (main room name, shared via realtime)
+// ------------------------------------------------------------------
+
+export const DEFAULT_GROUP_NAME = 'The Bunker';
+
+type Unsubscribe = () => void;
+
+export async function fetchGroupSettings(): Promise<string> {
+  const { data, error } = await supabase
+    .from('chat_settings')
+    .select('name')
+    .eq('id', 1)
+    .maybeSingle();
+
+  if (error || !data) {
+    console.error('Group settings fetch failed:', error?.message);
+    return DEFAULT_GROUP_NAME;
+  }
+  return data.name || DEFAULT_GROUP_NAME;
+}
+
+export async function renameGroup(name: string, userId: string): Promise<string | null> {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const { data, error } = await supabase
+    .from('chat_settings')
+    .update({
+      name: trimmed,
+      updated_by: userId,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', 1)
+    .select('name')
+    .maybeSingle();
+
+  if (error || !data) {
+    console.error('Group rename failed:', error?.message);
+    return null;
+  }
+  return data.name;
+}
+
+export function subscribeToGroupSettings(onRename: (name: string) => void): Unsubscribe {
+  const channel = supabase
+    .channel('public:chat-settings')
+    .on(
+      'postgres_changes',
+      { event: 'UPDATE', schema: 'public', table: 'chat_settings' },
+      (payload) => {
+        const row = payload.new as { name?: string } | null;
+        if (row?.name) onRename(row.name);
+      }
+    )
+    .subscribe((status) => {
+      if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+        console.error('Group settings subscription problem:', status);
+      }
+    });
+
+  return () => {
+    supabase.removeChannel(channel);
+  };
+}
+
+// ------------------------------------------------------------------
 // Reactions
 // ------------------------------------------------------------------
 
@@ -237,8 +302,6 @@ export async function setPinned(messageId: string, pinned: boolean): Promise<boo
 // ------------------------------------------------------------------
 // Realtime: messages (INSERT/UPDATE/DELETE) + reactions
 // ------------------------------------------------------------------
-
-type Unsubscribe = () => void;
 
 export function subscribeToMessageChanges(handlers: {
   onInsert?: (msg: Message) => void;

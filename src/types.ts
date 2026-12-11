@@ -33,3 +33,11 @@ export interface MessageReaction {
   userId: string;
   emoji: ReactionEmoji;
 }
+
+export interface MediaItem {
+  id: string;
+  mediaUrl: string;
+  mediaType: 'image' | 'video';
+  senderName: string;
+  createdAt: number;
+}
