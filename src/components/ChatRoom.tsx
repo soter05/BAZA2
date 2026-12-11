@@ -9,6 +9,7 @@ import {
   fetchMessages,
   fetchMessagesSince,
   fetchReactions,
+  fetchReactionsForMessage,
   sendMessage,
   setPinned,
   subscribeToMessageChanges,
@@ -232,11 +233,16 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   const handleSend = async (text: string, media?: MediaUpload) => {
     // Edit mode: the composer's only submit route while editing
     if (editingMessage) {
-      const ok = await editMessage(editingMessage.id, text);
-      if (!ok) {
+      const updated = await editMessage(editingMessage.id, text);
+      if (!updated) {
         setSendError('Could not save the edit. Please try again.');
+        window.alert('Could not save the edit. Please try again.');
         return;
       }
+      // Update immediately — don't wait for the realtime event to echo back
+      setMessages((prev) =>
+        prev.map((m) => (m.id === updated.id ? { ...updated, text } : m))
+      );
       setEditingMessage(null);
       return;
     }
@@ -276,13 +282,18 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
 
     const result = await toggleReaction(messageId, user.id, emoji);
     if (result.error) {
-      setSendError('Could not save that reaction. Please try again.');
+      setSendError(`Reaction failed: ${result.error}`);
+      window.alert(`Reaction failed: ${result.error}`);
     }
-    // Drop this message's optimistic entries; the realtime event reconciles
-    // the true state (insert event adds the row, delete event removes it).
-    setReactions((prev) =>
-      prev.filter((r) => !r.id.startsWith('optimistic-') || r.messageId !== messageId)
-    );
+    // Reconcile with the server's actual state for this message — realtime
+    // events can be missed or out of order, so don't rely on them here
+    const serverReactions = await fetchReactionsForMessage(messageId);
+    if (serverReactions.length > 0 || !result.error) {
+      setReactions((prev) => [
+        ...prev.filter((r) => r.messageId !== messageId),
+        ...serverReactions,
+      ]);
+    }
   };
 
   const handleDelete = async (m: Message) => {

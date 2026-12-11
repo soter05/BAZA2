@@ -163,20 +163,35 @@ export async function toggleReaction(
   return { added: true };
 }
 
+export async function fetchReactionsForMessage(messageId: string): Promise<MessageReaction[]> {
+  const { data, error } = await supabase
+    .from('message_reactions')
+    .select('id, message_id, user_id, emoji')
+    .eq('message_id', messageId);
+
+  if (error || !data) {
+    console.error('Reaction fetch failed:', error?.message);
+    return [];
+  }
+  return data.map(toReaction).filter((r): r is MessageReaction => r !== null);
+}
+
 // ------------------------------------------------------------------
 // Edit / delete / pin
 // ------------------------------------------------------------------
 
-export async function editMessage(messageId: string, text: string): Promise<boolean> {
-  const { error } = await supabase
+export async function editMessage(messageId: string, text: string): Promise<Message | null> {
+  const { data, error } = await supabase
     .from('messages')
     .update({ content: text, edited: true })
-    .eq('id', messageId);
-  if (error) {
-    console.error('Message edit failed:', error.message);
-    return false;
+    .eq('id', messageId)
+    .select(MESSAGE_COLUMNS)
+    .maybeSingle();
+  if (error || !data) {
+    console.error('Message edit failed:', error?.message);
+    return null;
   }
-  return true;
+  return toMessage(data as MessageInsertRow);
 }
 
 export async function deleteMessage(messageId: string): Promise<boolean> {
