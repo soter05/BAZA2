@@ -14,6 +14,7 @@ function formatDuration(totalSeconds: number) {
 
 interface Props {
   onSend: (text: string, media?: MediaUpload) => void;
+  onTyping: () => void;
   onPickFile: (file: File) => void;
   onSendVoice: (blob: Blob, duration: number) => void;
   onOpenVideoNote: () => void;
@@ -29,6 +30,7 @@ interface Props {
 
 export default function ChatInput({
   onSend,
+  onTyping,
   onPickFile,
   onSendVoice,
   onOpenVideoNote,
@@ -249,7 +251,10 @@ export default function ChatInput({
             )}
             <input
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                if (e.target.value.trim()) onTyping();
+              }}
               placeholder={editingMessage ? 'Edit message' : 'Message'}
               className="w-full bg-tg-raised border border-white/5 rounded-full px-4 py-2.5 text-sm placeholder:text-tg-muted/70 focus:outline-none focus:border-tg-accent/60 transition-colors"
             />

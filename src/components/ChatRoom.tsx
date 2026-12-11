@@ -18,6 +18,7 @@ import {
   messageThreadKey,
   threadKey,
   type ConversationView,
+  type TypingController,
   deleteMessage,
   editMessage,
   extensionForBlob,
@@ -26,11 +27,13 @@ import {
   fetchMessagesSince,
   fetchReactions,
   fetchReactionsForMessage,
+  markMessagesRead,
   renameGroup,
   sendMessage,
   setPinned,
   subscribeToGroupSettings,
   subscribeToMessageChanges,
+  subscribeToTyping,
   toggleReaction,
   uploadMedia,
   type MediaUpload,
@@ -121,11 +124,22 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   const [unreadCounts, setUnreadCounts] = useState<Map<string, number>>(new Map());
   const [chimeMuted, setChimeMuted] = useState(isChimeMuted());
   const [perm, setPerm] = useState(notificationPermission());
+  // threadKey -> (userId -> username) of people currently typing there
+  const [typingByThread, setTypingByThread] = useState<Map<string, Map<string, string>>>(new Map());
+  const [pageVisible, setPageVisible] = useState(!document.hidden);
   const onlineIds = usePresence(user.id);
   const messagesRef = useRef<Message[]>([]);
   messagesRef.current = messages;
   const viewRef = useRef<ConversationView>(view);
   viewRef.current = view;
+  const typingCtrlRef = useRef<TypingController | null>(null);
+  const typingTimersRef = useRef(new Map<string, number>());
+
+  useEffect(() => {
+    const onVis = () => setPageVisible(!document.hidden);
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -422,6 +436,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
   };
 
   const handleSend = async (text: string, media?: MediaUpload) => {
+    stopTyping();
     // Edit mode: the composer's only submit route while editing
     if (editingMessage) {
       const updated = await editMessage(editingMessage.id, text);
@@ -564,6 +579,107 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
     setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
   };
 
+  // Typing indicator state + broadcast channel for the active thread
+  const activeThreadKey = threadKey(view);
+  useEffect(() => {
+    const ctrl = subscribeToTyping(activeThreadKey, {
+      onTyping: (peer) => {
+        if (peer.userId === user.id) return;
+        const timerKey = `${activeThreadKey}:${peer.userId}`;
+        setTypingByThread((prev) => {
+          const next = new Map(prev);
+          const per = new Map(next.get(activeThreadKey) ?? []);
+          per.set(peer.userId, peer.username);
+          next.set(activeThreadKey, per);
+          return next;
+        });
+        const existing = typingTimersRef.current.get(timerKey);
+        if (existing) window.clearTimeout(existing);
+        typingTimersRef.current.set(
+          timerKey,
+          window.setTimeout(() => {
+            typingTimersRef.current.delete(timerKey);
+            setTypingByThread((prev) => {
+              const per = prev.get(activeThreadKey);
+              if (!per || !per.has(peer.userId)) return prev;
+              const next = new Map(prev);
+              const nextPer = new Map(per);
+              nextPer.delete(peer.userId);
+              if (nextPer.size > 0) next.set(activeThreadKey, nextPer);
+              else next.delete(activeThreadKey);
+              return next;
+            });
+          }, 3000)
+        );
+      },
+      onStop: (userId) => {
+        const timerKey = `${activeThreadKey}:${userId}`;
+        const existing = typingTimersRef.current.get(timerKey);
+        if (existing) {
+          window.clearTimeout(existing);
+          typingTimersRef.current.delete(timerKey);
+        }
+        setTypingByThread((prev) => {
+          const per = prev.get(activeThreadKey);
+          if (!per || !per.has(userId)) return prev;
+          const next = new Map(prev);
+          const nextPer = new Map(per);
+          nextPer.delete(userId);
+          if (nextPer.size > 0) next.set(activeThreadKey, nextPer);
+          else next.delete(activeThreadKey);
+          return next;
+        });
+      },
+    });
+    typingCtrlRef.current = ctrl;
+
+    return () => {
+      // Tell the thread we stopped typing, drop the channel and pending timers
+      ctrl.notifyStopped(user.id);
+      ctrl.close();
+      typingCtrlRef.current = null;
+      for (const [key, id] of typingTimersRef.current) {
+        if (key.startsWith(`${activeThreadKey}:`)) {
+          window.clearTimeout(id);
+          typingTimersRef.current.delete(key);
+        }
+      }
+      setTypingByThread((prev) => {
+        if (!prev.has(activeThreadKey)) return prev;
+        const next = new Map(prev);
+        next.delete(activeThreadKey);
+        return next;
+      });
+    };
+  }, [activeThreadKey, user.id]);
+
+  const notifyTyping = useCallback(() => {
+    typingCtrlRef.current?.notifyTyping({ userId: user.id, username: user.username });
+  }, [user.id, user.username]);
+
+  const stopTyping = useCallback(() => {
+    typingCtrlRef.current?.notifyStopped(user.id);
+  }, [user.id]);
+
+  // Read receipts: while the thread is open and the tab is visible, mark
+  // everyone else's unread messages as read
+  useEffect(() => {
+    if (!pageVisible || document.hidden) return;
+    const unread = visibleMessages.filter(
+      (m) => m.senderId !== user.id && !m.readBy.includes(user.id)
+    );
+    if (unread.length === 0) return;
+    const ids = new Set(unread.map((m) => m.id));
+    setMessages((prev) =>
+      prev.map((m) =>
+        ids.has(m.id) && !m.readBy.includes(user.id)
+          ? { ...m, readBy: [...m.readBy, user.id] }
+          : m
+      )
+    );
+    markMessagesRead(unread.map((m) => m.id), user.id);
+  }, [visibleMessages, pageVisible, user.id]);
+
   const dmPartner = view === 'group' ? null : members.find((m) => m.id === view.userId) ?? null;
 
   const headerTitle =
@@ -575,6 +691,16 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
         ? `${members.length} member${members.length === 1 ? '' : 's'} · ${Math.max(1, onlineIds.length)} online`
         : 'Loading members...'
       : 'Private conversation';
+
+  const typingNames = [...(typingByThread.get(activeThreadKey)?.values() ?? [])];
+  const typingLabel =
+    typingNames.length === 1
+      ? `${typingNames[0]} is typing`
+      : typingNames.length === 2
+        ? `${typingNames[0]} and ${typingNames[1]} are typing`
+        : typingNames.length > 2
+          ? 'Several people are typing'
+          : null;
 
   return (
     <div className="h-dvh flex flex-col">
@@ -624,7 +750,20 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
               {view !== 'group' && <MessageSquare className="h-4 w-4 text-tg-accent shrink-0" />}
               {headerTitle}
             </h1>
-            <p className="text-xs text-tg-muted truncate">{headerSubtitle}</p>
+            <p className="text-xs text-tg-muted truncate">
+              {typingLabel ? (
+                <span className="flex items-center gap-1.5 text-tg-accent">
+                  <span className="flex items-end gap-0.5 h-3">
+                    <span className="h-1 w-1 rounded-full bg-tg-accent animate-bounce" />
+                    <span className="h-1 w-1 rounded-full bg-tg-accent animate-bounce" style={{ animationDelay: '0.15s' }} />
+                    <span className="h-1 w-1 rounded-full bg-tg-accent animate-bounce" style={{ animationDelay: '0.3s' }} />
+                  </span>
+                  {typingLabel}...
+                </span>
+              ) : (
+                headerSubtitle
+              )}
+            </p>
           </button>
         )}
         {view === 'group' && (
@@ -741,6 +880,7 @@ export default function ChatRoom({ initialUser, onLogout }: Props) {
 
       <ChatInput
         onSend={handleSend}
+        onTyping={notifyTyping}
         onPickFile={handlePickFile}
         onSendVoice={handleSendVoice}
         onOpenVideoNote={() => setVideoNoteOpen(true)}

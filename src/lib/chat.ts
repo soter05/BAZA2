@@ -3,7 +3,7 @@ import { toMessage, toReaction, type MessageRow } from '@/lib/adapters';
 import type { Message, MessageReaction, MediaType, ReactionEmoji } from '@/types';
 
 export const MESSAGE_COLUMNS =
-  'id, sender_id, sender_name, content, media_url, media_type, media_duration, reply_to_id, edited, pinned, dm_with, created_at' as const;
+  'id, sender_id, sender_name, content, media_url, media_type, media_duration, reply_to_id, edited, pinned, dm_with, read_by, created_at' as const;
 
 interface MessageInsertRow {
   id: string;
@@ -17,6 +17,7 @@ interface MessageInsertRow {
   edited: boolean;
   pinned: boolean;
   dm_with: string | null;
+  read_by: string[] | null;
   created_at: string;
 }
 
@@ -297,6 +298,81 @@ export async function setPinned(messageId: string, pinned: boolean): Promise<boo
     return false;
   }
   return true;
+}
+
+// ------------------------------------------------------------------
+// Read receipts
+// ------------------------------------------------------------------
+
+export async function markMessagesRead(messageIds: string[], readerId: string): Promise<boolean> {
+  if (messageIds.length === 0) return true;
+  const { error } = await supabase.rpc('mark_messages_read', {
+    p_message_ids: messageIds,
+    p_reader: readerId,
+  });
+  if (error) {
+    console.error('Mark-read failed:', error.message);
+    return false;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------
+// Typing indicator (Realtime broadcast, one channel per thread)
+// ------------------------------------------------------------------
+
+export interface TypingPeer {
+  userId: string;
+  username: string;
+}
+
+export interface TypingController {
+  notifyTyping: (me: TypingPeer) => void;
+  notifyStopped: (userId: string) => void;
+  close: () => void;
+}
+
+export function subscribeToTyping(
+  threadKey: string,
+  handlers: {
+    onTyping: (peer: TypingPeer) => void;
+    onStop: (userId: string) => void;
+  }
+): TypingController {
+  const channel = supabase.channel(`typing:${threadKey}`);
+
+  channel
+    .on('broadcast', { event: 'typing' }, ({ payload }) => {
+      const p = payload as { userId?: string; username?: string } | null;
+      if (p?.userId && p.username) handlers.onTyping({ userId: p.userId, username: p.username });
+    })
+    .on('broadcast', { event: 'stop' }, ({ payload }) => {
+      const p = payload as { userId?: string } | null;
+      if (p?.userId) handlers.onStop(p.userId);
+    })
+    .subscribe();
+
+  let lastSent = 0;
+  let stopped = true;
+
+  return {
+    notifyTyping: (me: TypingPeer) => {
+      const now = Date.now();
+      if (now - lastSent < 1500) return;
+      lastSent = now;
+      stopped = false;
+      channel.send({ type: 'broadcast', event: 'typing', payload: me });
+    },
+    notifyStopped: (userId: string) => {
+      if (stopped) return;
+      stopped = true;
+      lastSent = 0;
+      channel.send({ type: 'broadcast', event: 'stop', payload: { userId } });
+    },
+    close: () => {
+      supabase.removeChannel(channel);
+    },
+  };
 }
 
 // ------------------------------------------------------------------

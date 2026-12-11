@@ -22,6 +22,7 @@ export interface MessageRow {
   edited: boolean;
   pinned: boolean;
   dm_with: string | null;
+  read_by: string[] | null;
   created_at: string;
 }
 
@@ -39,6 +40,7 @@ export function toMessage(row: MessageRow): Message {
     edited: row.edited,
     pinned: row.pinned,
     dmWith: row.dm_with,
+    readBy: row.read_by ?? [],
   };
 }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CornerUpLeft, MessageSquare, Pencil, Pin, PinOff, Smile, Trash2, X } from 'lucide-react';
+import { Check, CheckCheck, CornerUpLeft, MessageSquare, Pencil, Pin, PinOff, Smile, Trash2, X } from 'lucide-react';
 import VoicePlayer from '@/components/VoicePlayer';
 import VideoNotePlayer from '@/components/VideoNotePlayer';
 import Avatar from '@/components/Avatar';
@@ -259,6 +259,19 @@ export default function MessageList({
                   <div className="flex justify-end items-center gap-1 mt-0.5">
                     {m.edited && <span className="text-[10px] text-white/50 italic">edited</span>}
                     <span className="text-[10px] text-white/50">{formatTime(m.createdAt)}</span>
+                    {mine && (
+                      m.readBy.length > 0 ? (
+                        <CheckCheck
+                          className="h-3.5 w-3.5 text-emerald-400"
+                          aria-label="Read"
+                        />
+                      ) : (
+                        <Check
+                          className="h-3.5 w-3.5 text-white/50"
+                          aria-label="Sent"
+                        />
+                      )
+                    )}
                   </div>
                 </div>
 

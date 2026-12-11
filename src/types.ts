@@ -21,6 +21,8 @@ export interface Message {
   pinned: boolean;
   /** The other participant of a private thread; null for group messages. */
   dmWith: string | null;
+  /** Ids of members who have read this message (never includes the sender). */
+  readBy: string[];
 }
 
 export type ReactionEmoji = '👍' | '❤️' | '😂' | '🔥' | '😢' | '👎';
